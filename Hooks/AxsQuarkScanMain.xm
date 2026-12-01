@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import "AxsQuarkScanConfig.h"
+#import "AxsQuarkScanPreferences.h"
 #import "AxsQuarkScanPrivate.h"
 
 // ---------------------------------------------------------------- 工具
