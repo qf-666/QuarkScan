@@ -10,9 +10,11 @@
 @end
 
 @interface QKCameraMemberManager : NSObject
-+ (BOOL)isScanVip;
+// 实例方法（不是类方法），传 nil 给 objc_msgSend 也能命中
+- (BOOL)isScanVip;
 @end
 
 @interface UCCloudEnterMgr : NSObject
-+ (BOOL)isSuperVipMember;
+- (BOOL)isVipMember;
+- (BOOL)isSuperVipMember;
 @end

@@ -15,13 +15,41 @@ static BOOL axs_quarkscan_active(void) {
     return [[AxsQuarkScanConfig axs_quarkscan_shared] axs_quarkscan_isEnabled];
 }
 
+#define AXS_QUARKSCAN_LOG_PATH @"/var/mobile/Library/Preferences/com.axs.quarkscan.log"
+
+// 同时写 NSLog 和文件：真机上没电脑也能直接把日志发给开发者。
+static void axs_quarkscan_filelog(NSString *line) {
+    NSString *stamp = [NSDateFormatter localizedStringFromDate:[NSDate date]
+                                                    dateStyle:NSDateFormatterNoStyle
+                                                    timeStyle:NSDateFormatterMediumStyle];
+    NSString *text = [NSString stringWithFormat:@"%@ %@\n", stamp, line];
+    NSString *path = AXS_QUARKSCAN_LOG_PATH;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSDictionary *attrs = [fm attributesOfItemAtPath:path error:NULL];
+    if ([attrs fileSize] > 200 * 1024) [fm removeItemAtPath:path error:NULL];
+    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+    if (!fh) {
+        [fm createFileAtPath:path contents:nil attributes:nil];
+        fh = [NSFileHandle fileHandleForWritingAtPath:path];
+    }
+    [fh seekToEndOfFile];
+    [fh writeData:[text dataUsingEncoding:NSUTF8StringEncoding]];
+    [fh closeFile];
+}
+
 static void axs_quarkscan_log(NSString *format, ...) {
-    if (!axs_quarkscan_flag(@"verboseLog", NO)) return;
     va_list args;
     va_start(args, format);
     NSString *text = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
     NSLog(@"[QuarkScan] %@", text);
+    axs_quarkscan_filelog(text);
+}
+
+// 关键事件，不受 verboseLog 开关影响
+static void axs_quarkscan_trace(NSString *text) {
+    NSLog(@"[QuarkScan] %@", text);
+    axs_quarkscan_filelog([@"[trace] " stringByAppendingString:text]);
 }
 
 // ---------------------------------------------------------------- 三个判定，三个独立开关
@@ -42,8 +70,9 @@ static void axs_quarkscan_log(NSString *format, ...) {
 }
 %end
 
+// 实例方法：调用方直接对 nil 发消息也能进来
 %hook QKCameraMemberManager
-+ (BOOL)isScanVip {
+- (BOOL)isScanVip {
     if (!axs_quarkscan_active()) return %orig;
     if (!axs_quarkscan_flag(@"hookScanVip", NO)) return %orig;
     axs_quarkscan_log(@"QKCameraMemberManager isScanVip -> YES");
@@ -52,7 +81,7 @@ static void axs_quarkscan_log(NSString *format, ...) {
 %end
 
 %hook UCCloudEnterMgr
-+ (BOOL)isSuperVipMember {
+- (BOOL)isSuperVipMember {
     if (!axs_quarkscan_active()) return %orig;
     if (!axs_quarkscan_flag(@"hookSuperVip", NO)) return %orig;
     axs_quarkscan_log(@"UCCloudEnterMgr isSuperVipMember -> YES");
@@ -216,16 +245,37 @@ static NSArray<NSString *> *AxsQuarkScanSwitchTitles;
 
 @end
 
+static UIWindowScene *axs_quarkscan_active_scene(void) {
+    if (@available(iOS 13.0, *)) {
+        UIWindowScene *fallback = nil;
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+            if (scene.activationState == UISceneActivationStateForegroundActive) return (UIWindowScene *)scene;
+            if (!fallback) fallback = (UIWindowScene *)scene;
+        }
+        return fallback;
+    }
+    return nil;
+}
+
 static void axs_quarkscan_install_button(void) {
     if (AxsQuarkScanFloatWin) return;
+    axs_quarkscan_trace(@"开始创建悬浮窗");
 
     AxsQuarkScanSwitchKeys = @[@"hookIsVip", @"hookScanVip", @"hookSuperVip"];
     AxsQuarkScanSwitchTitles = @[@"相机会员位", @"扫描会员位", @"超级会员位"];
 
+    UIWindowScene *scene = axs_quarkscan_active_scene();
     CGSize screen = [UIScreen mainScreen].bounds.size;
     // 窗口本身铺满，靠 hitTest 让空白区域穿透，这样面板才能全屏呈现。
-    AxsQuarkScanFloatWin = [[AxsQuarkScanFloatWindow alloc]
-        initWithFrame:CGRectMake(0, 0, screen.width, screen.height)];
+    // iOS 13 之后 window 必须挂到 scene 上，否则根本不会显示。
+    if (scene) {
+        AxsQuarkScanFloatWin = [[AxsQuarkScanFloatWindow alloc] initWithWindowScene:scene];
+        AxsQuarkScanFloatWin.frame = CGRectMake(0, 0, screen.width, screen.height);
+    } else {
+        AxsQuarkScanFloatWin = [[AxsQuarkScanFloatWindow alloc]
+            initWithFrame:CGRectMake(0, 0, screen.width, screen.height)];
+    }
     AxsQuarkScanFloatWin.windowLevel = UIWindowLevelAlert + 100.0;
     AxsQuarkScanFloatWin.backgroundColor = UIColor.clearColor;
     AxsQuarkScanFloatWin.rootViewController = [[AxsQuarkScanFloatHost alloc] init];
@@ -257,21 +307,54 @@ static void axs_quarkscan_apply_button(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!axs_quarkscan_active() || !axs_quarkscan_flag(@"floatingButton", YES)) {
             AxsQuarkScanFloatWin.hidden = YES;
+            axs_quarkscan_trace(@"总开关或悬浮按钮被关闭，不显示");
             return;
         }
         if (!AxsQuarkScanFloatWin) {
             axs_quarkscan_install_button();
         }
         AxsQuarkScanFloatWin.hidden = NO;
+        axs_quarkscan_trace([NSString stringWithFormat:@"悬浮窗已显示 frame=%@", NSStringFromCGRect(AxsQuarkScanFloatWin.frame)]);
+    });
+}
+
+// iOS 13+ scene 就绪时机不稳定，多打几次点，直到挂上为止。
+static void axs_quarkscan_schedule_button(int attempt) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        axs_quarkscan_apply_button();
+        if (attempt < 6 && !AxsQuarkScanFloatWin) {
+            axs_quarkscan_schedule_button(attempt + 1);
+        }
     });
 }
 
 // ---------------------------------------------------------------- 入口
 
+// Darwin 通知是跨进程的，这里用一个常驻观察者对象接住。
+@interface AxsQuarkScanObserver : NSObject
+- (void)axs_quarkscan_prefsChanged:(id)note;
+@end
+
+@implementation AxsQuarkScanObserver
+- (void)axs_quarkscan_prefsChanged:(id)note {
+    axs_quarkscan_trace(@"配置变更，重新应用悬浮窗");
+    axs_quarkscan_apply_button();
+}
+@end
+
+static NSObject *axs_quarkscan_observer(void) {
+    static AxsQuarkScanObserver *observer;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ observer = [[AxsQuarkScanObserver alloc] init]; });
+    return observer;
+}
+
 %ctor {
     @autoreleasepool {
         // 无条件打一行：只要这行出现，就证明 dylib 被 substrate 加载了。
-        NSLog(@"[QuarkScan] LOADED pid=%d bundle=%@", getpid(), [NSBundle mainBundle].bundleIdentifier);
+        axs_quarkscan_trace([NSString stringWithFormat:@"LOADED pid=%d bundle=%@",
+                             getpid(), [NSBundle mainBundle].bundleIdentifier]);
 
         // 探测三个类和方法是否真实存在，不存在就直接说清楚，别静悄悄地没效果。
         NSArray *probes = @[@[@"CameraUtil", @"isVip"],
@@ -283,25 +366,18 @@ static void axs_quarkscan_apply_button(void) {
             BOOL hasClass = cls != Nil;
             BOOL hasMeta = hasClass && class_getClassMethod(cls, sel) != NULL;
             BOOL hasInst = hasClass && class_getInstanceMethod(cls, sel) != NULL;
-            NSLog(@"[QuarkScan] probe %@.%@ class=%d meta=%d inst=%d",
-                  pair[0], pair[1], hasClass, hasMeta, hasInst);
+            axs_quarkscan_trace([NSString stringWithFormat:@"probe %@.%@ class=%d meta=%d inst=%d",
+                                 pair[0], pair[1], hasClass, hasMeta, hasInst]);
         }
 
         // 只读快照，不写默认值。
         [AxsQuarkScanConfig axs_quarkscan_shared];
 
-        [[NSNotificationCenter defaultCenter]
-            addObserverForName:AxsQuarkScanPreferencesChanged
-                        object:nil
-                         queue:[NSOperationQueue mainQueue]
-                    usingBlock:^(NSNotification *note) {
-                        axs_quarkscan_apply_button();
-                    }];
+        [[NSNotificationCenter defaultCenter] addObserver:axs_quarkscan_observer()
+            selector:@selector(axs_quarkscan_prefsChanged:)
+                name:AxsQuarkScanPreferencesChanged object:nil];
 
-        // 等首屏建好再挂浮层，避免和启动流程抢窗口。
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            axs_quarkscan_apply_button();
-        });
+        // 先立即试一次，然后每秒重试，直到 scene 就绪把窗口挂上。
+        axs_quarkscan_schedule_button(0);
     }
 }

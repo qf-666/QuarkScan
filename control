@@ -1,11 +1,10 @@
 Package: com.axs.quarkscan
 Name: 夸克扫描助手
 Version: 5.2.0
-Architecture: iphoneos-arm
-Description: 夸克扫描助手
+Architecture: iphoneos-arm64
+Description: 夸克扫描助手 —— 去水印 / 高清档 / 悬浮面板
 Maintainer: Axs
 Author: Axs
-Section: Axs-Tweaks
-Depends: mobilesubstrate, preferenceloader
-Icon: https://axs66.github.io/pro/icon/quarkscan.png
-Sileodepiction: https://axs66.github.io/pro/sileodepiction/quarkscan/js.json
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000), preferenceloader
+Provides: mobilesubstrate
