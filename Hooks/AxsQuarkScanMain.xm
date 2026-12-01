@@ -106,7 +106,7 @@ static void axs_quarkscan_trace(NSString *text) {
 %hook QKCameraMemberManager
 - (BOOL)isScanVip {
     if (!axs_quarkscan_active()) return %orig;
-    if (!axs_quarkscan_flag(@"hookScanVip", NO)) return %orig;
+    if (!axs_quarkscan_flag(@"hookScanVip", YES)) return %orig;
     AxsQuarkScanHitScan++;
     axs_quarkscan_log(@"QKCameraMemberManager isScanVip -> YES (第%ld次)", (long)AxsQuarkScanHitScan);
     return YES;
@@ -116,7 +116,7 @@ static void axs_quarkscan_trace(NSString *text) {
 %hook UCCloudEnterMgr
 - (BOOL)isSuperVipMember {
     if (!axs_quarkscan_active()) return %orig;
-    if (!axs_quarkscan_flag(@"hookSuperVip", NO)) return %orig;
+    if (!axs_quarkscan_flag(@"hookSuperVip", YES)) return %orig;
     AxsQuarkScanHitSuper++;
     axs_quarkscan_log(@"UCCloudEnterMgr isSuperVipMember -> YES (第%ld次)", (long)AxsQuarkScanHitSuper);
     return YES;
@@ -216,7 +216,7 @@ static NSArray<NSString *> *AxsQuarkScanSwitchTitles;
                                  forAxis:UILayoutConstraintAxisHorizontal];
 
         UISwitch *toggle = [[UISwitch alloc] init];
-        toggle.on = axs_quarkscan_flag(key, i == 0);
+        toggle.on = axs_quarkscan_flag(key, YES);
         toggle.onTintColor = [UIColor colorWithRed:0.13 green:0.55 blue:1.0 alpha:1.0];
         toggle.tag = (NSInteger)i;
         [toggle addTarget:self action:@selector(axs_quarkscan_switchChanged:)
