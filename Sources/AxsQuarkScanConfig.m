@@ -51,9 +51,10 @@ static void axs_quarkscan_preferencesDidChange(CFNotificationCenterRef center, v
     return self.snapshot[key] ?: defaultValue;
 }
 
+// 默认开启：没写过任何配置时插件也要生效，否则表现和没装一样。
 - (BOOL)axs_quarkscan_isEnabled {
-    id value = [self axs_quarkscan_valueForKey:@"enabled" defaultValue:@(NO)];
-    return [value isKindOfClass:[NSNumber class]] ? [value boolValue] : NO;
+    id value = [self axs_quarkscan_valueForKey:@"enabled" defaultValue:@(YES)];
+    return [value isKindOfClass:[NSNumber class]] ? [value boolValue] : YES;
 }
 
 - (void)dealloc {

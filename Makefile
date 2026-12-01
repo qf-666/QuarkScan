@@ -15,5 +15,5 @@ AxsQuarkScan_LIBRARIES = substrate
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
-SUBPROJECTS += AxsQuarkScanPrefs
-include $(THEOS_MAKE_PATH)/aggregate.mk
+# 设置面板已经做进 App 内（悬浮按钮点开），不再打包 PreferenceBundle，
+# 这样整个包零外部依赖，Dopamine/Sileo 不会再卡在 mobilesubstrate/preferenceloader 上。

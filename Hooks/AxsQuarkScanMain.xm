@@ -1,18 +1,43 @@
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 #import "AxsQuarkScanConfig.h"
 #import "AxsQuarkScanPreferences.h"
 #import "AxsQuarkScanPrivate.h"
 
 // ---------------------------------------------------------------- 工具
 
+// 进程内即时生效的开关缓存：点面板立刻改变行为，不等写盘、不等通知。
+static NSMutableDictionary<NSString *, NSNumber *> *AxsQuarkScanOverrides;
+
+// 探测结果，直接显示在面板上，用户一眼看出钩子有没有挂上。
+static NSMutableArray<NSString *> *AxsQuarkScanProbes;
+
+// 每个钩子被调用的次数：面板上看到数字在涨，就说明钩子真的在跑。
+static NSInteger AxsQuarkScanHitVip, AxsQuarkScanHitScan, AxsQuarkScanHitSuper;
+
+static void axs_quarkscan_set_override(NSString *key, BOOL value) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ AxsQuarkScanOverrides = [NSMutableDictionary dictionary]; });
+    AxsQuarkScanOverrides[key] = @(value);
+}
+
 static BOOL axs_quarkscan_flag(NSString *key, BOOL fallback) {
+    NSNumber *override = AxsQuarkScanOverrides[key];
+    if (override) return override.boolValue;
     id value = [[AxsQuarkScanConfig axs_quarkscan_shared] axs_quarkscan_valueForKey:key
                                                                         defaultValue:@(fallback)];
     return [value isKindOfClass:[NSNumber class]] ? [value boolValue] : fallback;
 }
 
 static BOOL axs_quarkscan_active(void) {
+    NSNumber *override = AxsQuarkScanOverrides[@"enabled"];
+    if (override) return override.boolValue;
     return [[AxsQuarkScanConfig axs_quarkscan_shared] axs_quarkscan_isEnabled];
+}
+
+// 夸克是沙盒应用，/var/mobile/Library/Preferences 写不进去，日志落在自己的容器里。
+static NSString *axs_quarkscan_logPath(void) {
+    return [NSTemporaryDirectory() stringByAppendingPathComponent:@"quarkscan.log"];
 }
 
 #define AXS_QUARKSCAN_LOG_PATH @"/var/mobile/Library/Preferences/com.axs.quarkscan.log"
@@ -23,18 +48,24 @@ static void axs_quarkscan_filelog(NSString *line) {
                                                     dateStyle:NSDateFormatterNoStyle
                                                     timeStyle:NSDateFormatterMediumStyle];
     NSString *text = [NSString stringWithFormat:@"%@ %@\n", stamp, line];
-    NSString *path = AXS_QUARKSCAN_LOG_PATH;
     NSFileManager *fm = [NSFileManager defaultManager];
-    NSDictionary *attrs = [fm attributesOfItemAtPath:path error:NULL];
-    if ([attrs fileSize] > 200 * 1024) [fm removeItemAtPath:path error:NULL];
-    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
-    if (!fh) {
-        [fm createFileAtPath:path contents:nil attributes:nil];
-        fh = [NSFileHandle fileHandleForWritingAtPath:path];
+
+    // 先落自己的沙盒容器，写不进去再试全局 Preferences。
+    NSArray *candidates = @[axs_quarkscan_logPath(), AXS_QUARKSCAN_LOG_PATH];
+    for (NSString *path in candidates) {
+        NSDictionary *attrs = [fm attributesOfItemAtPath:path error:NULL];
+        if ([attrs fileSize] > 200 * 1024) [fm removeItemAtPath:path error:NULL];
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+        if (!fh) {
+            [fm createFileAtPath:path contents:nil attributes:nil];
+            fh = [NSFileHandle fileHandleForWritingAtPath:path];
+        }
+        if (!fh) continue;
+        [fh seekToEndOfFile];
+        [fh writeData:[text dataUsingEncoding:NSUTF8StringEncoding]];
+        [fh closeFile];
+        break;
     }
-    [fh seekToEndOfFile];
-    [fh writeData:[text dataUsingEncoding:NSUTF8StringEncoding]];
-    [fh closeFile];
 }
 
 static void axs_quarkscan_log(NSString *format, ...) {
@@ -65,7 +96,8 @@ static void axs_quarkscan_trace(NSString *text) {
 + (BOOL)isVip {
     if (!axs_quarkscan_active()) return %orig;
     if (!axs_quarkscan_flag(@"hookIsVip", YES)) return %orig;
-    axs_quarkscan_log(@"CameraUtil isVip -> YES");
+    AxsQuarkScanHitVip++;
+    axs_quarkscan_log(@"CameraUtil isVip -> YES (第%ld次)", (long)AxsQuarkScanHitVip);
     return YES;
 }
 %end
@@ -75,7 +107,8 @@ static void axs_quarkscan_trace(NSString *text) {
 - (BOOL)isScanVip {
     if (!axs_quarkscan_active()) return %orig;
     if (!axs_quarkscan_flag(@"hookScanVip", NO)) return %orig;
-    axs_quarkscan_log(@"QKCameraMemberManager isScanVip -> YES");
+    AxsQuarkScanHitScan++;
+    axs_quarkscan_log(@"QKCameraMemberManager isScanVip -> YES (第%ld次)", (long)AxsQuarkScanHitScan);
     return YES;
 }
 %end
@@ -84,7 +117,8 @@ static void axs_quarkscan_trace(NSString *text) {
 - (BOOL)isSuperVipMember {
     if (!axs_quarkscan_active()) return %orig;
     if (!axs_quarkscan_flag(@"hookSuperVip", NO)) return %orig;
-    axs_quarkscan_log(@"UCCloudEnterMgr isSuperVipMember -> YES");
+    AxsQuarkScanHitSuper++;
+    axs_quarkscan_log(@"UCCloudEnterMgr isSuperVipMember -> YES (第%ld次)", (long)AxsQuarkScanHitSuper);
     return YES;
 }
 %end
@@ -151,6 +185,22 @@ static NSArray<NSString *> *AxsQuarkScanSwitchTitles;
     hint.font = [UIFont systemFontOfSize:11.0];
     [stack addArrangedSubview:hint];
 
+    // 钩子探测结果：类没找到、方法类型不对，这里会直接写出来。
+    UILabel *probe = [[UILabel alloc] init];
+    probe.text = AxsQuarkScanProbes.count ? [AxsQuarkScanProbes componentsJoinedByString:@"\n"] : @"探测中…";
+    probe.numberOfLines = 0;
+    probe.textColor = [UIColor colorWithRed:0.55 green:0.85 blue:0.55 alpha:1.0];
+    probe.font = [UIFont fontWithName:@"Menlo" size:10.0] ?: [UIFont systemFontOfSize:10.0];
+    [stack addArrangedSubview:probe];
+
+    UILabel *hits = [[UILabel alloc] init];
+    hits.text = [NSString stringWithFormat:@"命中 isVip=%ld scanVip=%ld superVip=%ld",
+                 (long)AxsQuarkScanHitVip, (long)AxsQuarkScanHitScan, (long)AxsQuarkScanHitSuper];
+    hits.textColor = [UIColor colorWithRed:1.0 green:0.80 blue:0.35 alpha:1.0];
+    hits.font = [UIFont systemFontOfSize:10.0];
+    hits.numberOfLines = 0;
+    [stack addArrangedSubview:hits];
+
     for (NSUInteger i = 0; i < AxsQuarkScanSwitchKeys.count; i++) {
         NSString *key = AxsQuarkScanSwitchKeys[i];
         UIStackView *row = [[UIStackView alloc] init];
@@ -202,10 +252,11 @@ static NSArray<NSString *> *AxsQuarkScanSwitchTitles;
 
 - (void)axs_quarkscan_switchChanged:(UISwitch *)sender {
     NSString *key = AxsQuarkScanSwitchKeys[(NSUInteger)sender.tag];
+    // 先在进程内生效，沙盒写盘失败也不影响本次会话。
+    axs_quarkscan_set_override(key, sender.isOn);
     NSError *error = nil;
     if (!axs_quarkscan_writePreference(key, @(sender.isOn), &error)) {
-        axs_quarkscan_log(@"写入失败 %@: %@", key, error.localizedDescription);
-        sender.on = !sender.on;
+        axs_quarkscan_log(@"持久化失败（本次仍生效）%@: %@", key, error.localizedDescription);
         return;
     }
     axs_quarkscan_log(@"%@ = %d", key, sender.isOn);
@@ -357,6 +408,7 @@ static NSObject *axs_quarkscan_observer(void) {
                              getpid(), [NSBundle mainBundle].bundleIdentifier]);
 
         // 探测三个类和方法是否真实存在，不存在就直接说清楚，别静悄悄地没效果。
+        AxsQuarkScanProbes = [NSMutableArray array];
         NSArray *probes = @[@[@"CameraUtil", @"isVip"],
                             @[@"QKCameraMemberManager", @"isScanVip"],
                             @[@"UCCloudEnterMgr", @"isSuperVipMember"]];
@@ -366,6 +418,9 @@ static NSObject *axs_quarkscan_observer(void) {
             BOOL hasClass = cls != Nil;
             BOOL hasMeta = hasClass && class_getClassMethod(cls, sel) != NULL;
             BOOL hasInst = hasClass && class_getInstanceMethod(cls, sel) != NULL;
+            NSString *ok = (hasMeta || hasInst) ? @"OK" : @"MISS";
+            NSString *line = [NSString stringWithFormat:@"%@ %@ %@", ok, pair[0], pair[1]];
+            [AxsQuarkScanProbes addObject:line];
             axs_quarkscan_trace([NSString stringWithFormat:@"probe %@.%@ class=%d meta=%d inst=%d",
                                  pair[0], pair[1], hasClass, hasMeta, hasInst]);
         }
