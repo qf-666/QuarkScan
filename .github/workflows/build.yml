@@ -31,7 +31,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ldid dpkg xz-utils libplist-utils
+          sudo apt-get install -y -qq xz-utils fakeroot libplist-utils
 
       - name: Build
         run: |
