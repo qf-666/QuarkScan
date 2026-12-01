@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "QuarkScan",
+  "id": "quarkscan",
+  "display_name": "夸克扫描助手",
+  "class_prefix": "AxsQuarkScan",
+  "symbol_prefix": "axs_quarkscan",
+  "package": "com.axs.quarkscan",
+  "bundle": "com.quark.browser",
+  "sdk_version": "16.5",
+  "minimum_ios": "14.0",
+  "preferences": true,
+  "slider": false,
+  "github_actions": true
+}

@@ -1,0 +1,289 @@
+#import <UIKit/UIKit.h>
+#import "AxsQuarkScanConfig.h"
+#import "AxsQuarkScanPrivate.h"
+
+// ---------------------------------------------------------------- 工具
+
+static BOOL axs_quarkscan_flag(NSString *key, BOOL fallback) {
+    id value = [[AxsQuarkScanConfig axs_quarkscan_shared] axs_quarkscan_valueForKey:key
+                                                                        defaultValue:@(fallback)];
+    return [value isKindOfClass:[NSNumber class]] ? [value boolValue] : fallback;
+}
+
+static BOOL axs_quarkscan_active(void) {
+    return [[AxsQuarkScanConfig axs_quarkscan_shared] axs_quarkscan_isEnabled];
+}
+
+static void axs_quarkscan_log(NSString *format, ...) {
+    if (!axs_quarkscan_flag(@"verboseLog", NO)) return;
+    va_list args;
+    va_start(args, format);
+    NSString *text = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+    NSLog(@"[QuarkScan] %@", text);
+}
+
+// ---------------------------------------------------------------- 三个判定，三个独立开关
+
+// 夸克扫描的会员判定分散在三处，各自负责不同环节：
+//   CameraUtil.isVip            —— 相机侧通用会员位（水印、滤镜、导出都会问）
+//   QKCameraMemberManager.isScanVip —— 扫描专属会员位（高清档、原图直传）
+//   UCCloudEnterMgr.isSuperVipMember —— 超级会员位（云盘/导出链路）
+// 拆成三个开关，是因为"打开高清"会连带触发原图直传，成图会带背景灰边。
+// 真机上逐个试，找到"只去水印、不触发高清"的那一个即可。
+
+%hook CameraUtil
++ (BOOL)isVip {
+    if (!axs_quarkscan_active()) return %orig;
+    if (!axs_quarkscan_flag(@"hookIsVip", YES)) return %orig;
+    axs_quarkscan_log(@"CameraUtil isVip -> YES");
+    return YES;
+}
+%end
+
+%hook QKCameraMemberManager
++ (BOOL)isScanVip {
+    if (!axs_quarkscan_active()) return %orig;
+    if (!axs_quarkscan_flag(@"hookScanVip", NO)) return %orig;
+    axs_quarkscan_log(@"QKCameraMemberManager isScanVip -> YES");
+    return YES;
+}
+%end
+
+%hook UCCloudEnterMgr
++ (BOOL)isSuperVipMember {
+    if (!axs_quarkscan_active()) return %orig;
+    if (!axs_quarkscan_flag(@"hookSuperVip", NO)) return %orig;
+    axs_quarkscan_log(@"UCCloudEnterMgr isSuperVipMember -> YES");
+    return YES;
+}
+%end
+
+// ---------------------------------------------------------------- 悬浮按钮
+
+@interface AxsQuarkScanFloatWindow : UIWindow
+@end
+
+@interface AxsQuarkScanFloatPanel : UIViewController
+@end
+
+@interface AxsQuarkScanFloatHost : UIViewController
+@end
+
+@implementation AxsQuarkScanFloatWindow
+
+// 只有按钮本身接触摸，窗口空白区域穿透给下层 App。
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    return hit == self.rootViewController.view ? nil : hit;
+}
+
+@end
+
+// ARC 下默认强引用，窗口不会被提前释放。
+static AxsQuarkScanFloatWindow *AxsQuarkScanFloatWin;
+static NSArray<NSString *> *AxsQuarkScanSwitchKeys;
+static NSArray<NSString *> *AxsQuarkScanSwitchTitles;
+
+@implementation AxsQuarkScanFloatPanel
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.45];
+
+    // 点空白处收起
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
+        initWithTarget:self action:@selector(axs_quarkscan_close)];
+    [self.view addGestureRecognizer:tap];
+
+    UIView *card = [[UIView alloc] init];
+    card.backgroundColor = [UIColor colorWithWhite:0.10 alpha:0.98];
+    card.layer.cornerRadius = 16.0;
+    card.layer.masksToBounds = YES;
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:card];
+
+    UIStackView *stack = [[UIStackView alloc] init];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 10.0;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:stack];
+
+    UILabel *title = [[UILabel alloc] init];
+    title.text = @"夸克扫描助手";
+    title.textColor = UIColor.whiteColor;
+    title.font = [UIFont boldSystemFontOfSize:17.0];
+    [stack addArrangedSubview:title];
+
+    UILabel *hint = [[UILabel alloc] init];
+    hint.text = @"切换后重新进扫描页生效";
+    hint.textColor = [UIColor colorWithWhite:0.70 alpha:1.0];
+    hint.font = [UIFont systemFontOfSize:11.0];
+    [stack addArrangedSubview:hint];
+
+    for (NSUInteger i = 0; i < AxsQuarkScanSwitchKeys.count; i++) {
+        NSString *key = AxsQuarkScanSwitchKeys[i];
+        UIStackView *row = [[UIStackView alloc] init];
+        row.axis = UILayoutConstraintAxisHorizontal;
+        row.alignment = UIStackViewAlignmentCenter;
+        row.spacing = 12.0;
+
+        UILabel *label = [[UILabel alloc] init];
+        label.text = AxsQuarkScanSwitchTitles[i];
+        label.textColor = UIColor.whiteColor;
+        label.font = [UIFont systemFontOfSize:14.0];
+        [label setContentHuggingPriority:UILayoutPriorityDefaultLow
+                                 forAxis:UILayoutConstraintAxisHorizontal];
+
+        UISwitch *toggle = [[UISwitch alloc] init];
+        toggle.on = axs_quarkscan_flag(key, i == 0);
+        toggle.onTintColor = [UIColor colorWithRed:0.13 green:0.55 blue:1.0 alpha:1.0];
+        toggle.tag = (NSInteger)i;
+        [toggle addTarget:self action:@selector(axs_quarkscan_switchChanged:)
+         forControlEvents:UIControlEventValueChanged];
+
+        [row addArrangedSubview:label];
+        [row addArrangedSubview:toggle];
+        [stack addArrangedSubview:row];
+    }
+
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    [close setTitle:@"收起" forState:UIControlStateNormal];
+    [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    close.titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
+    close.backgroundColor = [UIColor colorWithRed:0.13 green:0.55 blue:1.0 alpha:1.0];
+    close.layer.cornerRadius = 10.0;
+    [close.heightAnchor constraintEqualToConstant:40.0].active = YES;
+    [close addTarget:self action:@selector(axs_quarkscan_close)
+    forControlEvents:UIControlEventTouchUpInside];
+    [stack addArrangedSubview:close];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [card.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [card.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
+        [card.widthAnchor constraintEqualToConstant:290.0],
+
+        [stack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18.0],
+        [stack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18.0],
+        [stack.topAnchor constraintEqualToAnchor:card.topAnchor constant:18.0],
+        [stack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18.0],
+    ]];
+}
+
+- (void)axs_quarkscan_switchChanged:(UISwitch *)sender {
+    NSString *key = AxsQuarkScanSwitchKeys[(NSUInteger)sender.tag];
+    NSError *error = nil;
+    if (!axs_quarkscan_writePreference(key, @(sender.isOn), &error)) {
+        axs_quarkscan_log(@"写入失败 %@: %@", key, error.localizedDescription);
+        sender.on = !sender.on;
+        return;
+    }
+    axs_quarkscan_log(@"%@ = %d", key, sender.isOn);
+}
+
+- (void)axs_quarkscan_close {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+@end
+
+@implementation AxsQuarkScanFloatHost
+
+- (void)axs_quarkscan_showPanel {
+    if (self.presentedViewController) return;
+    AxsQuarkScanFloatPanel *panel = [[AxsQuarkScanFloatPanel alloc] init];
+    panel.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    panel.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+    [self presentViewController:panel animated:YES completion:nil];
+}
+
+- (void)axs_quarkscan_pan:(UIPanGestureRecognizer *)gesture {
+    UIView *button = gesture.view;
+    UIView *host = button.superview;
+    if (!host) return;
+    CGPoint delta = [gesture translationInView:host];
+    CGPoint c = button.center;
+    c.x += delta.x;
+    c.y += delta.y;
+    // 限制在屏幕内，留一点边距免得拖丢
+    CGFloat halfW = button.bounds.size.width / 2.0;
+    c.x = MAX(halfW + 6.0, MIN(host.bounds.size.width - halfW - 6.0, c.x));
+    c.y = MAX(halfW + 40.0, MIN(host.bounds.size.height - halfW - 20.0, c.y));
+    button.center = c;
+    [gesture setTranslation:CGPointZero inView:host];
+}
+
+@end
+
+static void axs_quarkscan_install_button(void) {
+    if (AxsQuarkScanFloatWin) return;
+
+    AxsQuarkScanSwitchKeys = @[@"hookIsVip", @"hookScanVip", @"hookSuperVip"];
+    AxsQuarkScanSwitchTitles = @[@"相机会员位", @"扫描会员位", @"超级会员位"];
+
+    CGSize screen = [UIScreen mainScreen].bounds.size;
+    // 窗口本身铺满，靠 hitTest 让空白区域穿透，这样面板才能全屏呈现。
+    AxsQuarkScanFloatWin = [[AxsQuarkScanFloatWindow alloc]
+        initWithFrame:CGRectMake(0, 0, screen.width, screen.height)];
+    AxsQuarkScanFloatWin.windowLevel = UIWindowLevelAlert + 100.0;
+    AxsQuarkScanFloatWin.backgroundColor = UIColor.clearColor;
+    AxsQuarkScanFloatWin.rootViewController = [[AxsQuarkScanFloatHost alloc] init];
+    AxsQuarkScanFloatWin.hidden = NO;
+
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.frame = CGRectMake(screen.width - 72.0, screen.height * 0.30, 54.0, 54.0);
+    button.backgroundColor = [UIColor colorWithRed:0.13 green:0.55 blue:1.0 alpha:1.0];
+    button.layer.cornerRadius = 27.0;
+    button.layer.shadowColor = UIColor.blackColor.CGColor;
+    button.layer.shadowOpacity = 0.30;
+    button.layer.shadowRadius = 6.0;
+    button.layer.shadowOffset = CGSizeMake(0, 2);
+    [button setTitle:@"扫" forState:UIControlStateNormal];
+    [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    button.titleLabel.font = [UIFont boldSystemFontOfSize:21.0];
+    [button addTarget:AxsQuarkScanFloatWin.rootViewController
+               action:@selector(axs_quarkscan_showPanel)
+     forControlEvents:UIControlEventTouchUpInside];
+    [button addGestureRecognizer:[[UIPanGestureRecognizer alloc]
+        initWithTarget:AxsQuarkScanFloatWin.rootViewController
+                action:@selector(axs_quarkscan_pan:)]];
+    [AxsQuarkScanFloatWin.rootViewController.view addSubview:button];
+
+    axs_quarkscan_log(@"悬浮按钮已创建");
+}
+
+static void axs_quarkscan_apply_button(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!axs_quarkscan_active() || !axs_quarkscan_flag(@"floatingButton", YES)) {
+            AxsQuarkScanFloatWin.hidden = YES;
+            return;
+        }
+        if (!AxsQuarkScanFloatWin) {
+            axs_quarkscan_install_button();
+        }
+        AxsQuarkScanFloatWin.hidden = NO;
+    });
+}
+
+// ---------------------------------------------------------------- 入口
+
+%ctor {
+    @autoreleasepool {
+        // 只读快照，不写默认值。
+        [AxsQuarkScanConfig axs_quarkscan_shared];
+
+        [[NSNotificationCenter defaultCenter]
+            addObserverForName:AxsQuarkScanPreferencesChanged
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification *note) {
+                        axs_quarkscan_apply_button();
+                    }];
+
+        // 等首屏建好再挂浮层，避免和启动流程抢窗口。
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            axs_quarkscan_apply_button();
+        });
+    }
+}

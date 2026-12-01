@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>title</key><string>夸克扫描助手</string>
+    <key>items</key>
+    <array>
+        <dict>
+            <key>cell</key><string>PSGroupCell</string>
+            <key>label</key><string>插件状态</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>启用插件</string>
+            <key>key</key><string>enabled</string>
+            <key>defaults</key><string>com.axs.quarkscan</string>
+            <key>default</key><true/>
+        </dict>
+
+        <dict>
+            <key>cell</key><string>PSGroupCell</string>
+            <key>label</key><string>会员判定（逐个试，找出只去水印不触发高清的那个）</string>
+            <key>footerText</key><string>「相机会员位」负责去水印；「扫描会员位」会连带开启原图直传的高清档，成图更清晰但边缘可能带背景灰边。三个开关可以任意组合，切换后重新进入扫描页生效。</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>相机会员位 isVip</string>
+            <key>key</key><string>hookIsVip</string>
+            <key>defaults</key><string>com.axs.quarkscan</string>
+            <key>default</key><true/>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>扫描会员位 isScanVip</string>
+            <key>key</key><string>hookScanVip</string>
+            <key>defaults</key><string>com.axs.quarkscan</string>
+            <key>default</key><false/>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>超级会员位 isSuperVipMember</string>
+            <key>key</key><string>hookSuperVip</string>
+            <key>defaults</key><string>com.axs.quarkscan</string>
+            <key>default</key><false/>
+        </dict>
+
+        <dict>
+            <key>cell</key><string>PSGroupCell</string>
+            <key>label</key><string>界面</string>
+            <key>footerText</key><string>悬浮按钮在夸克内可拖动，点开可直接切换上面三个开关。</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>悬浮按钮</string>
+            <key>key</key><string>floatingButton</string>
+            <key>defaults</key><string>com.axs.quarkscan</string>
+            <key>default</key><true/>
+        </dict>
+
+                <dict>
+            <key>cell</key><string>PSGroupCell</string>
+            <key>label</key><string>调试</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>日志输出</string>
+            <key>key</key><string>verboseLog</string>
+            <key>defaults</key><string>com.axs.quarkscan</string>
+            <key>default</key><false/>
+            <key>footerText</key><string>开启后用 Console.app 搜 QuarkScan 查看接管了哪些方法。</string>
+        </dict>
+    </array>
+</dict>
+</plist>
