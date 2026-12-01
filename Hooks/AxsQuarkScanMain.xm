@@ -270,6 +270,23 @@ static void axs_quarkscan_apply_button(void) {
 
 %ctor {
     @autoreleasepool {
+        // 无条件打一行：只要这行出现，就证明 dylib 被 substrate 加载了。
+        NSLog(@"[QuarkScan] LOADED pid=%d bundle=%@", getpid(), [NSBundle mainBundle].bundleIdentifier);
+
+        // 探测三个类和方法是否真实存在，不存在就直接说清楚，别静悄悄地没效果。
+        NSArray *probes = @[@[@"CameraUtil", @"isVip"],
+                            @[@"QKCameraMemberManager", @"isScanVip"],
+                            @[@"UCCloudEnterMgr", @"isSuperVipMember"]];
+        for (NSArray *pair in probes) {
+            Class cls = objc_getClass([pair[0] UTF8String]);
+            SEL sel = sel_registerName([pair[1] UTF8String]);
+            BOOL hasClass = cls != Nil;
+            BOOL hasMeta = hasClass && class_getClassMethod(cls, sel) != NULL;
+            BOOL hasInst = hasClass && class_getInstanceMethod(cls, sel) != NULL;
+            NSLog(@"[QuarkScan] probe %@.%@ class=%d meta=%d inst=%d",
+                  pair[0], pair[1], hasClass, hasMeta, hasInst);
+        }
+
         // 只读快照，不写默认值。
         [AxsQuarkScanConfig axs_quarkscan_shared];
 

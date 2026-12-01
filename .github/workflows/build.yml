@@ -11,6 +11,10 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [rootless, rootful]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -35,14 +39,16 @@ jobs:
 
       - name: Build
         run: |
-          make clean THEOS_PACKAGE_SCHEME=rootless
-          make package THEOS_PACKAGE_SCHEME=rootless FINALPACKAGE=1
+          SCHEME="${{ matrix.variant }}"
+          if [ "$SCHEME" = "rootful" ]; then SCHEME=""; fi
+          make clean THEOS_PACKAGE_SCHEME="$SCHEME"
+          make package THEOS_PACKAGE_SCHEME="$SCHEME" FINALPACKAGE=1
           find ./packages -name "*.deb" -type f -exec ls -lh {} \;
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: quarkscan-deb
+          name: quarkscan-${{ matrix.variant }}
           path: ./packages/*.deb
           if-no-files-found: error
 
